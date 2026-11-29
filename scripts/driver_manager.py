@@ -161,7 +161,7 @@ class Manager:
                     backup = tx / target.name
                     target.rename(backup)
                     moved.append((target, backup))
-                    if data[key] is None and not (previous and key == 'original_driver'):
+                    if previous is None:
                         data[key] = backup.relative_to(self.state).as_posix()
             staged.rename(self.target)
             deployed = True

@@ -1,0 +1,288 @@
+diff --git a/src/Info.plist.src b/src/Info.plist.src
+index 489b5b1..9c8d445 100644
+--- a/src/Info.plist.src
++++ b/src/Info.plist.src
+@@ -7,7 +7,7 @@
+ 	<key>CFBundleExecutable</key>
+ 	<string>MAGIC_TARGET</string>
+ 	<key>CFBundleIdentifier</key>
+-	<string>fr.apdu.ccid.smartcardccidMAGIC_EXTRA_BUNDLE_ID</string>
++	<string>fr.apdu.ccid.ezIFDMAGIC_EXTRA_BUNDLE_ID</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	MAGIC_CLASS
+diff --git a/src/ccid.h b/src/ccid.h
+index a22a8e1..d1b27cf 100644
+--- a/src/ccid.h
++++ b/src/ccid.h
+@@ -156,6 +156,8 @@
+ #define ACS_ACR122U				0x072f2200
+ #define DIEBOLDNIXDORF_PN7362AU 0x2F7C6007
+ 
++#define CASTLE_EZUSB 0x0CA60010
++
+ #define VENDOR_KAPELSE 0x2947
+ #define VENDOR_GEMALTO 0x08E6
+ #define GET_VENDOR(readerID) ((readerID >> 16) & 0xFFFF)
+diff --git a/src/ccid_usb.c b/src/ccid_usb.c
+index ea8412a..847e467 100644
+--- a/src/ccid_usb.c
++++ b/src/ccid_usb.c
+@@ -35,6 +35,7 @@
+ #include <config.h>
+ #include "misc.h"
+ #include "ccid.h"
++#include "commands.h"
+ #include "debug.h"
+ #include "defs.h"
+ #include "utils.h"
+@@ -633,7 +634,7 @@ again:
+ 				}
+ #endif
+ 
+-				usb_interface = get_ccid_usb_interface(config_desc, &num);
++				usb_interface = get_ccid_usb_interface(readerID, config_desc, &num);
+ 				if (usb_interface == NULL)
+ 				{
+ 					libusb_free_config_descriptor(config_desc);
+@@ -645,7 +646,7 @@ again:
+ 					continue;
+ 				}
+ 
+-				device_descriptor = get_ccid_device_descriptor(usb_interface);
++				device_descriptor = get_ccid_device_descriptor(readerID, usb_interface);
+ 				if (NULL == device_descriptor)
+ 				{
+ 					libusb_free_config_descriptor(config_desc);
+@@ -1262,12 +1263,40 @@ status_t DisconnectUSB(CcidDesc * ccid_reader)
+  *					get_ccid_device_descriptor
+  *
+  ****************************************************************************/
+-const unsigned char *get_ccid_device_descriptor(const struct libusb_interface *usb_interface)
++static const unsigned char ezusb_fake_descriptor[54] = {
++       0x36, 0x21,
++       0x00, 0x01, // bcdCCID
++       0x00, // bMaxSlotIndex
++       0x01, // bVoltageSupport (5.0V only?)
++       0x03, 0x00, 0x00, 0x00, // dwProtocols
++       0xFC, 0x0D, 0x00, 0x00, // dwDefaultClock
++       0xFC, 0x0D, 0x00, 0x00, // dwMaximumClock
++       0x01, // bNumClockSupported
++       0x80, 0x25, 0x00, 0x00, // dwDataRate
++       0x00, 0xC2, 0x01, 0x00, // dwMaxDataRate
++       0x0F, // bNumDataRatesSupported
++       252, 0x00, 0x00, 0x00, // dwMaxIFSD
++       0x00, 0x00, 0x00, 0x00, // dwSynchProtocols
++       0x00, 0x00, 0x00, 0x00, // dwMechanical
++       0x30, 0x01, 0x01, 0x00, // dwFeatures
++       (271-256), 0x01, 0x00, 0x00, // dwMaxCCIDMessageLength
++       0x00, // bClassGetResponse
++       0x00, // bClassEnvelope
++       0x00, 0x00, // wLcdLayout
++       0x00, // bPINSupport
++       0x01, // bMaxCCIDBusySlots
++};
++
++const unsigned char *get_ccid_device_descriptor(int readerID, const struct libusb_interface *usb_interface)
+ {
+ #ifdef O2MICRO_OZ776_PATCH
+ 	uint8_t last_endpoint;
+ #endif
+ 
++	/* Use a fake descriptor for this device. */
++	if (readerID == CASTLE_EZUSB)
++		return ezusb_fake_descriptor;
++
+ 	if (0 == usb_interface->num_altsetting) {
+ 		/* No interface descriptor available. */
+ 		return NULL;
+@@ -1429,7 +1458,7 @@ end:
+  *
+  ****************************************************************************/
+ /*@null@*/ const struct libusb_interface * get_ccid_usb_interface(
+-	struct libusb_config_descriptor *desc, int *num)
++	int readerID, struct libusb_config_descriptor *desc, int *num)
+ {
+ 	const struct libusb_interface *usb_interface = NULL;
+ 	int i;
+@@ -1447,6 +1476,9 @@ end:
+ 			|| (desc->interface[i].altsetting->bInterfaceClass == 0xff
+ 			&& 54 == desc->interface[i].altsetting->extra_length)
+ #endif
++			/* On CASTLE_EZUSB, just use the first interface. */
++			|| (readerID == CASTLE_EZUSB && i == 0 &&
++			desc->interface[i].altsetting->bInterfaceClass == 0x00)
+ 			)
+ 		{
+ 			usb_interface = &desc->interface[i];
+diff --git a/src/ccid_usb.h b/src/ccid_usb.h
+index b85867c..4ccfd69 100644
+--- a/src/ccid_usb.h
++++ b/src/ccid_usb.h
+@@ -34,9 +34,9 @@ status_t DisconnectUSB(CcidDesc * ccid_reader);
+ 
+ #include <libusb.h>
+ /*@null@*/ const struct libusb_interface *get_ccid_usb_interface(
+-	struct libusb_config_descriptor *desc, int *num);
++	int readerID, struct libusb_config_descriptor *desc, int *num);
+ 
+-const unsigned char *get_ccid_device_descriptor(const struct libusb_interface *usb_interface);
++const unsigned char *get_ccid_device_descriptor(int readerID, const struct libusb_interface *usb_interface);
+ 
+ int get_ccid_usb_device_path(CcidDesc * ccid_reader, unsigned char *buf, unsigned int *buflen);
+ 
+diff --git a/src/commands.c b/src/commands.c
+index c947fb0..a86815d 100644
+--- a/src/commands.c
++++ b/src/commands.c
+@@ -75,7 +75,8 @@ static RESPONSECODE CmdXfrBlockTPDU_T1(CcidDesc * ccid_reader,
+ 	unsigned int tx_length, unsigned char tx_buffer[], unsigned int *rx_length,
+ 	unsigned char rx_buffer[]);
+ 
+-static void i2dw(int value, unsigned char *buffer);
++static void set_length(unsigned int value, unsigned char *buffer, const _ccid_descriptor *desc);
++static unsigned int get_length(const unsigned char *buffer, const _ccid_descriptor *desc);
+ static unsigned int bei2i(unsigned char *buffer);
+ 
+ 
+@@ -88,11 +89,11 @@ RESPONSECODE CmdPowerOn(CcidDesc * ccid_reader, unsigned int * nlength,
+ 	unsigned char buffer[], int voltage)
+ {
+ 	unsigned char cmd[CCID_HEADER_SIZE];
+-	unsigned char resp[CCID_HEADER_SIZE + MAX_ATR_SIZE];
++	unsigned char resp[CCID_HEADER_SIZE + MAX_ATR_SIZE + 1];
+ 	int bSeq;
+ 	status_t res;
+ 	int count = 1;
+-	unsigned int atr_len, length;
++	unsigned int atr_len, length, offset;
+ 	int init_voltage;
+ 	RESPONSECODE return_value = IFD_SUCCESS;
+ 	_ccid_descriptor *ccid_descriptor = &ccid_reader->device.ccid;
+@@ -285,19 +286,24 @@ again:
+ 	}
+ 
+ 	/* extract the ATR */
+-	atr_len = dw2i(resp, 1);	/* ATR length */
++	atr_len = get_length(resp, ccid_descriptor);	/* ATR length */
+ 	if (atr_len > length - CCID_RESPONSE_HEADER_SIZE)
+ 	{
+ 		DEBUG_CRITICAL3("Short CCID payload: got %u, expected %u",
+ 			length - CCID_RESPONSE_HEADER_SIZE, atr_len);
+ 		return IFD_COMMUNICATION_ERROR;
+ 	}
++	/* EZUSB prepends one status byte to the ATR. Validate before subtracting. */
++	offset = ccid_descriptor->readerID == CASTLE_EZUSB ? 1 : 0;
++	if (atr_len < offset || (offset && resp[CCID_HEADER_SIZE] != 0))
++		return IFD_COMMUNICATION_ERROR;
++	atr_len -= offset;
+ 	if (atr_len > *nlength)
+ 		atr_len = *nlength;
+ 
+ 	*nlength = atr_len;
+ 
+-	memcpy(buffer, resp + CCID_HEADER_SIZE, atr_len);
++	memcpy(buffer, resp + CCID_HEADER_SIZE + offset, atr_len);
+ 
+ 	return return_value;
+ } /* CmdPowerOn */
+@@ -502,7 +508,7 @@ RESPONSECODE SecurePINVerify(CcidDesc * ccid_reader,
+ 		cmd[6] = (*ccid_descriptor->pbSeq)++;
+ 	}
+ 
+-	i2dw(a - CCID_HEADER_SIZE, cmd + 1);  /* CCID message length */
++	set_length(a - CCID_HEADER_SIZE, cmd, ccid_descriptor);  /* CCID message length */
+ 
+ 	old_read_timeout = ccid_descriptor -> readTimeout;
+ 	ccid_descriptor -> readTimeout = max(90, TxBuffer[0] + 10)*1000;	/* at least 90 seconds */
+@@ -890,7 +896,7 @@ RESPONSECODE SecurePINModify(CcidDesc * ccid_reader,
+ #endif
+ 
+ 	/* We know the size of the CCID message now */
+-	i2dw(a - CCID_HEADER_SIZE, cmd + 1);	/* command length (includes bPINOperation) */
++	set_length(a - CCID_HEADER_SIZE, cmd, ccid_descriptor);	/* command length (includes bPINOperation) */
+ 
+ 	old_read_timeout = ccid_descriptor -> readTimeout;
+ 	ccid_descriptor -> readTimeout = max(90, TxBuffer[0]+10)*1000;	/* at least 90 seconds */
+@@ -1000,7 +1006,7 @@ again:
+ 
+ 	bSeq = (*ccid_descriptor->pbSeq)++;
+ 	cmd_in[0] = PC_to_RDR_Escape;
+-	i2dw(length_in - CCID_HEADER_SIZE, cmd_in+1);	/* dwLength */
++	set_length(length_in - CCID_HEADER_SIZE, cmd_in, ccid_descriptor);	/* dwLength */
+ 	cmd_in[5] = ccid_descriptor->bCurrentSlotIndex;	/* slot number */
+ 	cmd_in[6] = bSeq;
+ 	cmd_in[7] = cmd_in[8] = cmd_in[9] = 0; /* RFU */
+@@ -1068,7 +1074,7 @@ time_request:
+ 	}
+ 
+ 	/* copy the response */
+-	length_out = dw2i(cmd_out, 1);
++	length_out = get_length(cmd_out, ccid_descriptor);
+ 	if (length_out > length_out_read - CCID_RESPONSE_HEADER_SIZE)
+ 	{
+ 		DEBUG_CRITICAL3("Short CCID payload: got %u, expected %u",
+@@ -1428,7 +1434,7 @@ RESPONSECODE CCID_Transmit(CcidDesc * ccid_reader, unsigned int tx_length,
+ #endif
+ 
+ 	cmd[0] = PC_to_RDR_XfrBlock;
+-	i2dw(tx_length, cmd+1);	/* APDU length */
++	set_length(tx_length, cmd, ccid_descriptor);	/* APDU length */
+ 	cmd[5] = ccid_descriptor->bCurrentSlotIndex;	/* slot number */
+ 	cmd[6] = (*ccid_descriptor->pbSeq)++;
+ 	cmd[7] = bBWI;	/* extend block waiting timeout */
+@@ -1650,14 +1656,14 @@ time_request:
+ 	}
+ 
+ 	/* we have read less (or more) data than the CCID frame says to contain */
+-	if (length - CCID_HEADER_SIZE != dw2i(cmd, 1))
++	if (length - CCID_HEADER_SIZE != get_length(cmd, ccid_descriptor))
+ 	{
+ 		DEBUG_CRITICAL3("Can't read all data (%d out of %d expected)",
+-			length - CCID_HEADER_SIZE, dw2i(cmd, 1));
++			length - CCID_HEADER_SIZE, get_length(cmd, ccid_descriptor));
+ 		return IFD_COMMUNICATION_ERROR;
+ 	}
+ 
+-	length = dw2i(cmd, 1);
++	length = get_length(cmd, ccid_descriptor);
+ 	if (length <= *rx_length)
+ 		*rx_length = length;
+ 	else
+@@ -2361,7 +2367,7 @@ RESPONSECODE SetParameters(CcidDesc * ccid_reader, char protocol,
+ 
+ 	bSeq = (*ccid_descriptor->pbSeq)++;
+ 	cmd[0] = PC_to_RDR_SetParameters;
+-	i2dw(length, cmd+1);	/* APDU length */
++	set_length(length, cmd, ccid_descriptor);	/* APDU length */
+ 	cmd[5] = ccid_descriptor->bCurrentSlotIndex;	/* slot number */
+ 	cmd[6] = bSeq;
+ 	cmd[7] = protocol;	/* bProtocolNum */
+@@ -2415,13 +2421,21 @@ int isCharLevel(CcidDesc * ccid_reader)
+  *					i2dw
+  *
+  ****************************************************************************/
+-static void i2dw(int value, unsigned char buffer[])
++static void set_length(unsigned int value, unsigned char *buffer,
++	const _ccid_descriptor *desc)
+ {
+-	buffer[0] = value & 0xFF;
+-	buffer[1] = (value >> 8) & 0xFF;
+-	buffer[2] = (value >> 16) & 0xFF;
+-	buffer[3] = (value >> 24) & 0xFF;
+-} /* i2dw */
++	for (unsigned int i = 0; i < 4; ++i)
++		buffer[1+i] = value >> (8 * (desc->readerID == CASTLE_EZUSB ? 3-i : i));
++}
++
++static unsigned int get_length(const unsigned char *buffer,
++	const _ccid_descriptor *desc)
++{
++	if (desc->readerID != CASTLE_EZUSB)
++		return dw2i(buffer, 1);
++	return ((unsigned int)buffer[1] << 24) | ((unsigned int)buffer[2] << 16)
++		| ((unsigned int)buffer[3] << 8) | buffer[4];
++}
+ 
+ /*****************************************************************************
+ *

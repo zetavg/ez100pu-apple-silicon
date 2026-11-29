@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import importlib.util
 import os
 from pathlib import Path
 import plistlib
@@ -24,7 +25,10 @@ STATE = Path('/private/var/db/ez100pu-apple-silicon')
 
 def digest(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        h = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+        return h.hexdigest()
 
 
 def bundle_hashes(bundle):
@@ -103,7 +107,9 @@ class Manager:
         if value is None:
             return None
         path = self.state / value
-        if len(Path(value).parts) != 2 or not Path(value).parts[0].startswith('transaction-'):
+        if (len(Path(value).parts) != 2
+                or not re.fullmatch(r'transaction-[a-zA-Z0-9_]+', Path(value).parts[0])
+                or Path(value).parts[1] not in {NAME, 'ezusb.bundle'}):
             raise ValueError('Invalid backup receipt')
         if path.is_symlink() or not path.is_dir():
             raise ValueError('Missing or unsafe backup: ' + str(path))
@@ -205,6 +211,11 @@ def main():
     if args.action != 'uninstall':
         hashes = manifest_hashes(args.artifact_dir / 'SHA256SUMS')
         verify_payload(bundle, hashes)
+        metadata_script = Path(__file__).resolve().with_name('artifact_metadata.py')
+        spec = importlib.util.spec_from_file_location('artifact_metadata', metadata_script)
+        metadata = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(metadata)
+        metadata.validate_build(args.artifact_dir, hashes)
         macos_verify(bundle)
     if args.action == 'check':
         print('Artifact checks passed; no system files changed')

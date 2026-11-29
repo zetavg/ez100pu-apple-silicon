@@ -23,6 +23,8 @@ readonly REPO_URL="https://github.com/drinkcat/ezIFD.git"
 # Pinned so a build reproduces the exact source the prebuilt bundle came from.
 # This is also the "corresponding source" reference for the LGPL-2.1 binary.
 # See NOTICE.md. Upstream master has been stable at this commit since 2024-04-14.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 readonly REPO_COMMIT="555d7eb5a6879df5673ebcdd11c24db586ccba29"
 
 if [[ -t 1 ]]; then B=$'\033[34m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=''; G=''; Y=''; R=''; N=''; fi
@@ -30,7 +32,7 @@ info() { echo "${B}==>${N} $*"; }
 ok()   { echo "${G} ✓${N} $*"; }
 die()  { echo "${R} ✗${N} $*" >&2; exit 1; }
 
-[[ "$(uname -s)" == "Darwin" ]] || die "macOS only."
+[[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]] || die "Native Apple Silicon macOS only."
 [[ $EUID -ne 0 ]] || die "Build as your regular user, without sudo."
 [[ $# -eq 0 ]] || die "No arguments supported. Build first, then use scripts/install.sh."
 command -v brew >/dev/null || die "Homebrew required. Install from https://brew.sh"
@@ -67,7 +69,13 @@ cd "$BUILD_DIR/ezIFD"
 git checkout --detach --quiet "$REPO_COMMIT"
 [[ "$(git rev-parse HEAD)" == "$REPO_COMMIT" ]] || die "Source commit mismatch"
 git -c protocol.file.allow=never -c protocol.ext.allow=never submodule update --init --recursive --quiet
-ok "Cloned into $BUILD_DIR/ezIFD @ ${REPO_COMMIT:0:12}"
+# Verify the submodule allowlist and exact revisions before running build tools.
+[[ "$(git config -f .gitmodules --get submodule.PCSC.url)" == "https://github.com/LudovicRousseau/PCSC.git" ]] || die "Unexpected PCSC source"
+[[ "$(git -C PCSC rev-parse HEAD)" == "549922c1355fdd1e85eb0a952fefda7bb96e286a" ]] || die "PCSC commit mismatch"
+[[ "$(git -C PCSC-contrib rev-parse HEAD)" == "deebf6fca223d799b19de3c359697bed7b694bf0" ]] || die "PCSC-contrib commit mismatch"
+git apply --check "$SCRIPT_DIR/../patches/0001-driver-bounds.patch"
+git apply "$SCRIPT_DIR/../patches/0001-driver-bounds.patch"
+ok "Pinned source and reviewed bounds-check patch applied"
 
 # --- autotools regeneration with the fixes ---
 # Upstream's ./bootstrap fails on autoconf 2.72 / automake 1.18 because two m4
@@ -128,7 +136,8 @@ ok "Build complete"
 # `make install` writes to /usr/local/... (needs sudo). We instead stage the
 # bundle in the build dir so it can be inspected, then hand off to install.sh.
 info "Staging bundle"
-STAGE="$BUILD_DIR/ifd-ez.bundle"
+ARTIFACT_DIR="$BUILD_DIR/artifact"
+STAGE="$ARTIFACT_DIR/ifd-ez.bundle"
 mkdir -p "$STAGE/Contents/MacOS"
 cp src/Info.plist "$STAGE/Contents/Info.plist"
 cp src/.libs/libccid.dylib "$STAGE/Contents/MacOS/libccid.dylib"
@@ -159,5 +168,7 @@ echo "    arch:      $(file -b "$STAGE/Contents/MacOS/libccid.dylib")"
 echo "    id:        $(codesign -dv "$STAGE" 2>&1 | awk -F= '/Identifier/{print $2}')"
 echo "    size:      $(du -sh "$STAGE" | cut -f1)"
 
-info "Built artifact retained at: $STAGE"
+python3 -I -S "$SCRIPT_DIR/artifact_metadata.py" "$ARTIFACT_DIR" "$(pkg-config --modversion libusb-1.0)"
+info "Built artifact retained at: $ARTIFACT_DIR"
+echo "Install after review: sudo ./scripts/install.sh --artifact-dir \"$ARTIFACT_DIR\""
 echo "Review the output before installing. No system files have been changed."

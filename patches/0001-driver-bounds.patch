@@ -1,0 +1,228 @@
+diff --git a/src/ccid_usb.c b/src/ccid_usb.c
+index bc187ae..5c77e16 100644
+--- a/src/ccid_usb.c
++++ b/src/ccid_usb.c
+@@ -855,7 +855,16 @@ again:
+ 
+ 				/* If this is a multislot reader, init the multislot stuff */
+ 				if (usbDevice[reader_index].ccid.bMaxSlotIndex)
++				{
++					if (usbDevice[reader_index].ccid.bMaxSlotIndex >= (CCID_INTERRUPT_SIZE - 1) * 4)
++					{
++						libusb_free_config_descriptor(config_desc);
++						libusb_close(dev_handle);
++						usbDevice[reader_index].dev_handle = NULL;
++						goto end;
++					}
+ 					usbDevice[reader_index].multislot_extension = Multi_CreateFirstSlot(reader_index);
++				}
+ 				else
+ 					usbDevice[reader_index].multislot_extension = NULL;
+ 
+@@ -2099,6 +2108,9 @@ static void *Multi_ReadProc(void *p_ext)
+ 		slot = buffer[BSLOT_OFFSET];
+ 		DEBUG_COMM3("Read %d bytes for slot %d", length, slot);
+ 
++		if (slot > usbDevice[msExt->reader_index].ccid.bMaxSlotIndex)
++			continue;
++
+ 		/* copy and signal */
+ 		pthread_mutex_lock(&concurrent[slot].mutex);
+ 
+diff --git a/src/commands.c b/src/commands.c
+index 600cd81..8e545cd 100644
+--- a/src/commands.c
++++ b/src/commands.c
+@@ -168,6 +168,9 @@ RESPONSECODE CmdPowerOn(unsigned int reader_index, unsigned int * nlength,
+ 			return IFD_COMMUNICATION_ERROR;
+ 		}
+ 
++		if (r == 0)
++			return IFD_COMMUNICATION_ERROR;
++
+ 		if (tmp[0] != 0x00)
+ 		{
+ 			DEBUG_CRITICAL2("bResponseType: 0x%02X", tmp[0]);
+@@ -295,7 +298,10 @@ again:
+ 	if (ccid_descriptor->ezusb)
+ 		offset = 1;
+ #endif
+-	atr_len = get_length(resp, ccid_descriptor)-offset;	/* ATR length */
++	atr_len = get_length(resp, ccid_descriptor);
++	if (atr_len < (unsigned int)offset || atr_len > length - CCID_RESPONSE_HEADER_SIZE)
++		return IFD_COMMUNICATION_ERROR;
++	atr_len -= offset; /* exclude the EZUSB prefix only after checking it */
+ 	if (atr_len > *nlength)
+ 		atr_len = *nlength;
+ 
+@@ -547,6 +553,12 @@ RESPONSECODE SecurePINVerify(unsigned int reader_index,
+ 			#define T1_S_TYPE(pcb)		((pcb) & 0x0F)
+ 			#define T1_S_WTX		0x03
+ 
++			if (*RxLength < 4)
++			{
++				ret = IFD_COMMUNICATION_ERROR;
++				goto end;
++			}
++
+ 			/* WTX S-block */
+ 			if ((T1_S_BLOCK | T1_S_WTX) == RxBuffer[PCB])
+ 			{
+@@ -602,6 +614,12 @@ RESPONSECODE SecurePINVerify(unsigned int reader_index,
+ 				ccid_descriptor->readTimeout = oldReadTimeout;
+ 			}
+ 
++			if (*RxLength < 4)
++			{
++				ret = IFD_COMMUNICATION_ERROR;
++				goto end;
++			}
++
+ 			/* get only the T=1 data */
+ 			memmove(RxBuffer, RxBuffer+3, *RxLength -4);
+ 			*RxLength -= 4;	/* remove NAD, PCB, LEN and CRC */
+@@ -915,6 +933,12 @@ RESPONSECODE SecurePINModify(unsigned int reader_index,
+ 		}
+ 		else
+ 		{
++			if (*RxLength < 4)
++			{
++				ret = IFD_COMMUNICATION_ERROR;
++				goto end;
++			}
++
+ 			/* get only the T=1 data */
+ 			/* FIXME: manage T=1 error blocks */
+ 			memmove(RxBuffer, RxBuffer+3, *RxLength -4);
+@@ -955,7 +979,7 @@ RESPONSECODE CmdEscapeCheck(unsigned int reader_index,
+ 	unsigned char *cmd_in, *cmd_out;
+ 	int bSeq;
+ 	status_t res;
+-	unsigned int length_in, length_out;
++	unsigned int length_in, length_out, length_out_read;
+ 	RESPONSECODE return_value = IFD_SUCCESS;
+ 	int old_read_timeout;
+ 	_ccid_descriptor *ccid_descriptor = get_ccid_descriptor(reader_index);
+@@ -1009,6 +1033,7 @@ again:
+ time_request:
+ 	length_out = 10 + *RxLength;
+ 	res = ReadPort(reader_index, &length_out, cmd_out, bSeq);
++	length_out_read = length_out;
+ 
+ 	/* replay the command if NAK
+ 	 * This (generally) happens only for the first command sent to the reader
+@@ -1054,6 +1079,12 @@ time_request:
+ 
+ 	/* copy the response */
+ 	length_out = get_length(cmd_out, ccid_descriptor);
++	if (length_out > length_out_read - CCID_RESPONSE_HEADER_SIZE)
++	{
++		free(cmd_out);
++		return_value = IFD_COMMUNICATION_ERROR;
++		goto end;
++	}
+ 	if (length_out > *RxLength)
+ 	{
+ 		length_out = *RxLength;
+@@ -1496,6 +1527,9 @@ time_request_ICCD_B:
+ 			return IFD_COMMUNICATION_ERROR;
+ 		}
+ 
++		if (r < 1)
++			return IFD_COMMUNICATION_ERROR;
++
+ 		/* copy from the 4 bytes buffer if used */
+ 		if (old_rx_buffer)
+ 		{
+@@ -1622,7 +1656,7 @@ time_request:
+ 	{
+ 		DEBUG_CRITICAL3("Can't read all data (%d out of %d expected)",
+ 			length-10, get_length(cmd, ccid_descriptor));
+-		return_value = IFD_COMMUNICATION_ERROR;
++		return IFD_COMMUNICATION_ERROR;
+ 	}
+ 
+ 	length = get_length(cmd, ccid_descriptor);
+@@ -2412,6 +2446,8 @@ RESPONSECODE CmdNull(unsigned int reader_index, unsigned int * nlength,
+ 	}
+ 
+ 	id_len = get_length(cmd, ccid_descriptor);
++	if (id_len > length - CCID_RESPONSE_HEADER_SIZE)
++		return IFD_COMMUNICATION_ERROR;
+ 	if (id_len > *nlength)
+ 		id_len = *nlength;
+ 
+diff --git a/src/ifdhandler.c b/src/ifdhandler.c
+index a8887b9..093c9ab 100644
+--- a/src/ifdhandler.c
++++ b/src/ifdhandler.c
+@@ -1219,6 +1219,9 @@ EXTERNAL RESPONSECODE IFDHPowerICC(DWORD Lun, DWORD Action,
+ 	int reader_index;
+ #ifndef NO_LOG
+ 	const char *actions[] = { "PowerUp", "PowerDown", "Reset" };
++	const char *action_name = "Unknown";
++	if (Action >= IFD_POWER_UP && Action <= IFD_RESET)
++		action_name = actions[Action - IFD_POWER_UP];
+ #endif
+ 	unsigned int oldReadTimeout;
+ 	_ccid_descriptor *ccid_descriptor;
+@@ -1230,7 +1233,7 @@ EXTERNAL RESPONSECODE IFDHPowerICC(DWORD Lun, DWORD Action,
+ 		return IFD_COMMUNICATION_ERROR;
+ 
+ 	DEBUG_INFO4("action: " LOG_STRING ", " LOG_STRING " (lun: " DWORD_X ")",
+-		actions[Action-IFD_POWER_UP], CcidSlots[reader_index].readerName, Lun);
++		action_name, CcidSlots[reader_index].readerName, Lun);
+ 
+ 	switch (Action)
+ 	{
+@@ -1437,7 +1440,7 @@ EXTERNAL RESPONSECODE IFDHTransmitToICC(DWORD Lun, SCARD_IO_HEADER SendPci,
+ 
+ 	/* Pseudo-APDU as defined in PC/SC v2 part 10 supplement document
+ 	 * CLA=0xFF, INS=0xC2, P1=0x01 */
+-	if (0 == memcmp(TxBuffer, "\xFF\xC2\x01", 3))
++	if ((TxLength >= 3) && (0 == memcmp(TxBuffer, "\xFF\xC2\x01", 3)))
+ 	{
+ 		/* Yes, use the same timeout as for SCardControl() */
+ 		restore_timeout = true;
+@@ -1491,6 +1494,9 @@ EXTERNAL RESPONSECODE IFDHControl(DWORD Lun, DWORD dwControlCode,
+ 
+ 	DEBUG_INFO4("ControlCode: 0x" DWORD_X ", " LOG_STRING " (lun: " DWORD_X ")",
+ 		dwControlCode, CcidSlots[reader_index].readerName, Lun);
++	if (TxLength > (1U << 17))
++		return IFD_COMMUNICATION_ERROR;
++
+ 	DEBUG_INFO_XXD("Control TxBuffer: ", TxBuffer, TxLength);
+ 
+ 	/* Set the return length to 0 to avoid problems */
+@@ -1668,6 +1674,9 @@ EXTERNAL RESPONSECODE IFDHControl(DWORD Lun, DWORD dwControlCode,
+ 		int p = 0;
+ 		int tmp;
+ 
++		if (RxLength < 1024)
++			return IFD_ERROR_INSUFFICIENT_BUFFER;
++
+ 		/* wLcdLayout */
+ 		RxBuffer[p++] = PCSCv2_PART10_PROPERTY_wLcdLayout;	/* tag */
+ 		RxBuffer[p++] = 2;	/* length */
+@@ -1879,7 +1888,7 @@ EXTERNAL RESPONSECODE IFDHControl(DWORD Lun, DWORD dwControlCode,
+ 	}
+ 
+ 	/* MCT: Multifunctional Card Terminal */
+-	if (IOCTL_FEATURE_MCT_READER_DIRECT == dwControlCode)
++	if ((IOCTL_FEATURE_MCT_READER_DIRECT == dwControlCode) && (TxLength >= 5))
+ 	{
+ 		if ( (TxBuffer[0] != 0x20)	/* CLA */
+ 			|| ((TxBuffer[1] & 0xF0) != 0x70)	/* INS */
+diff --git a/src/openct/proto-t1.c b/src/openct/proto-t1.c
+index 5b73d14..65f2a68 100644
+--- a/src/openct/proto-t1.c
++++ b/src/openct/proto-t1.c
+@@ -467,7 +467,7 @@ int t1_transceive(t1_state_t * t1, unsigned int dad,
+ 				}
+ 
+ 				DEBUG_CRITICAL2("CT sent S-block with ifs=%u", sdata[DATA]);
+-				if (sdata[DATA] == 0)
++				if ((sdata[DATA] == 0) || (sdata[DATA] == 255))
+ 					goto resync;
+ 				t1->ifsc = sdata[DATA];
+ 				ct_buf_putc(&tbuf, sdata[DATA]);

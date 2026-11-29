@@ -104,6 +104,24 @@ class DriverTests(unittest.TestCase):
             self.manager.uninstall()
         self.assertTrue(self.manager.target.exists())
 
+    def test_cli_requires_an_explicit_artifact_for_check_and_install(self):
+        import contextlib
+        import io
+        for action in ('check', 'install'):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                dm.parse_args([action])
+            self.assertEqual(error.exception.code, 2)
+            _, args = dm.parse_args([action, '--artifact-dir', str(self.source.parent)])
+            self.assertEqual(args.artifact_dir, self.source.parent)
+
+    def test_uninstall_does_not_accept_an_unused_artifact_option(self):
+        import contextlib
+        import io
+        _, args = dm.parse_args(['uninstall'])
+        self.assertEqual(args.action, 'uninstall')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            dm.parse_args(['uninstall', '--artifact-dir', str(self.source.parent)])
+
     def test_macos_attributes_are_queried_without_modifying_them(self):
         from types import SimpleNamespace
         with patch.object(dm.subprocess, 'run', return_value=SimpleNamespace(stdout='')) as run:

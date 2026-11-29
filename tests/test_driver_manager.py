@@ -104,6 +104,15 @@ class DriverTests(unittest.TestCase):
             self.manager.uninstall()
         self.assertTrue(self.manager.target.exists())
 
+    def test_driver_directory_is_traversable_under_private_umask(self):
+        old_umask = os.umask(0o077)
+        try:
+            path = self.manager.drivers / 'new'
+            self.manager.secure_dir(path)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+        finally:
+            os.umask(old_umask)
+
     def test_copy_changed_during_snapshot_rejected(self):
         import shutil
         copy = shutil.copytree

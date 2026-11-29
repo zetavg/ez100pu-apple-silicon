@@ -1,24 +1,23 @@
 diff --git a/src/ccid_usb.c b/src/ccid_usb.c
-index bc187ae..5c77e16 100644
+index bc187ae..b3d4614 100644
 --- a/src/ccid_usb.c
 +++ b/src/ccid_usb.c
-@@ -855,7 +855,16 @@ again:
+@@ -716,6 +716,15 @@ again:
+ 					goto end2;
+ 				}
  
- 				/* If this is a multislot reader, init the multislot stuff */
- 				if (usbDevice[reader_index].ccid.bMaxSlotIndex)
++				/* Reject unsupported slot counts before allocating reader buffers. */
++				if (device_descriptor[4] >= (CCID_INTERRUPT_SIZE - 1) * 4)
 +				{
-+					if (usbDevice[reader_index].ccid.bMaxSlotIndex >= (CCID_INTERRUPT_SIZE - 1) * 4)
-+					{
-+						libusb_free_config_descriptor(config_desc);
-+						libusb_close(dev_handle);
-+						usbDevice[reader_index].dev_handle = NULL;
-+						goto end;
-+					}
- 					usbDevice[reader_index].multislot_extension = Multi_CreateFirstSlot(reader_index);
++					libusb_free_config_descriptor(config_desc);
++					libusb_close(dev_handle);
++					return_value = STATUS_UNSUCCESSFUL;
++					goto end2;
 +				}
- 				else
- 					usbDevice[reader_index].multislot_extension = NULL;
- 
++
+ 				interface = usb_interface->altsetting->bInterfaceNumber;
+ 				if (interface_number >= 0 && interface != interface_number)
+ 				{
 @@ -2099,6 +2108,9 @@ static void *Multi_ReadProc(void *p_ext)
  		slot = buffer[BSLOT_OFFSET];
  		DEBUG_COMM3("Read %d bytes for slot %d", length, slot);

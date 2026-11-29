@@ -42,6 +42,16 @@ class DriverTests(unittest.TestCase):
         for target in [self.manager.target, self.manager.vendor]:
             self.assertEqual((target / 'original').read_text(), target.name)
 
+    def test_reinstall_preserves_original_vendor_absence(self):
+        self.manager.install(self.source, self.hashes)
+        self.manager.vendor.mkdir()
+        (self.manager.vendor / 'later').write_text('vendor update')
+        tx = self.manager.install(self.source, self.hashes)
+        self.assertIsNone(self.manager.active()['original_vendor'])
+        self.manager.uninstall()
+        self.assertFalse(self.manager.vendor.exists())
+        self.assertEqual((tx / 'ezusb.bundle/later').read_text(), 'vendor update')
+
     def test_fresh_uninstall_leaves_no_driver(self):
         self.manager.install(self.source, self.hashes)
         self.manager.uninstall()

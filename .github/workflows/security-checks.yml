@@ -19,6 +19,13 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: shellcheck scripts/*.sh
       - run: git diff --check
+      - name: Check the pinned patched C source with an isolated transport
+        run: |
+          git clone https://github.com/drinkcat/ezIFD.git "$RUNNER_TEMP/ezifd"
+          git -C "$RUNNER_TEMP/ezifd" checkout --detach 555d7eb5a6879df5673ebcdd11c24db586ccba29
+          git -C "$RUNNER_TEMP/ezifd" submodule update --init PCSC
+          git clone --depth=1 --branch v1.0.30 https://github.com/libusb/libusb.git "$RUNNER_TEMP/libusb"
+          python3 tests/check_driver_source.py "$RUNNER_TEMP/ezifd" "$RUNNER_TEMP/libusb/libusb"
   macos-build:
     runs-on: macos-15
     timeout-minutes: 25

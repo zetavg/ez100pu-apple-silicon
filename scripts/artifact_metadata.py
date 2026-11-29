@@ -35,7 +35,7 @@ def validate_build(artifact, hashes):
             or metadata.get('patch_sha256') != sha(PATCH)
             or metadata.get('binary_sha256') != hashes['Contents/MacOS/libccid.dylib']
             or tuple(map(int, version.split('.'))) < (1, 0, 30)):
-        raise ValueError('Build inputs do not match the reviewed source policy')
+        raise ValueError('Build inputs do not match the required build inputs')
 
 
 if __name__ == '__main__':

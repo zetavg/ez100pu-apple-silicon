@@ -1,24 +1,28 @@
 **繁體中文** | [English](README.en.md)
 
+<p align="center">
+  <img src="docs/images/ez100pu-reader-banner.jpg" alt="Castles EZ100PU smart-card reader and packaging" width="640">
+</p>
+
 # EZ100PU：Apple Silicon macOS 驅動
 
 讓 Castles EZ100PU（USB `0x0CA6:0x0010`）透過 macOS PCSC 介面供應用程式使用。
-本 fork 使用固定版本的 [ezIFD](https://github.com/drinkcat/ezIFD)，加入
+使用固定版本的 [ezIFD](https://github.com/drinkcat/ezIFD)，加入
 [CCID 安全修補](patches/README.md)，並改善安裝、備份與移除流程。
 
-**本分支已停用原本的預編譯檔安裝。** `prebuilt/` 的舊檔案保留作為來源追溯，
-不包含本分支的 C 修補；installer 會拒絕它。請先從修補後的 source 建置，
-或在 macOS CI 通過後檢視該次執行的 `patched-arm64-driver` artifact。
+**`prebuilt/` 保留的歷史 binary 不支援安裝。** `prebuilt/` 的舊檔案保留作為來源追溯，
+不包含必要的 C 修補；installer 會拒絕它。請先從修補後的 source 建置，
+或在 macOS CI 通過後檢視該次執行的 `driver-macos-arm64` artifact。
 
 ## 建置與檢查
 
 需求：原生 arm64 macOS、Python 3.9 以上、Xcode Command Line Tools、Homebrew。
-尚未驗證這組修改的實體 M4 讀卡機使用情況。
+自動驗證範圍為 macOS arm64 建置與產物檢查，以及隔離環境的 regression tests。
+實體讀卡機與網站端的完整流程仍需另行驗證。
+
+取得你使用的 repository checkout 後，在專案根目錄執行：
 
 ```sh
-git clone https://github.com/zetavg/ez100pu-apple-silicon.git
-cd ez100pu-apple-silicon
-git switch fix/security-hardening
 ./scripts/build-from-source.sh
 ```
 
@@ -87,6 +91,22 @@ sudo ./scripts/uninstall.sh
 停電、SIGKILL 或系統崩潰無法保證自動 rollback；遇到殘留的 `lock` 或未完成交易時，
 先依 [復原說明](docs/HOWTO.md) 檢視備份。程式不會自動解除舊鎖。
 
+## 網站元件與常見問題
+
+本專案提供讀卡機驅動。自然人憑證等網站所需的 HiPKI Local Server／網頁元件，
+須依服務的官方說明另外安裝；可參考 [MOICA 網頁元件下載頁](https://moica.nat.gov.tw/rac_plugin.html)。
+讀卡機可列舉不代表網站元件、卡片或憑證的驗證已完成。
+
+| 狀況 | 建議處理 |
+| --- | --- |
+| USB 層未顯示 EZ100PU | 檢查接線、連接埠與讀卡機 |
+| 安裝後尚未列舉讀卡機 | 拔插讀卡機；若 daemon 仍使用舊驅動，重新開機 |
+| 可列舉讀卡機，但網站沒有顯示 | 重新啟動網站元件並重新載入頁面 |
+| HiCOS 更新後無法使用 | 檢查是否重新出現 `ezusb.bundle`；重新安裝時仍須提供 artifact 路徑 |
+
+Apple 內建 driver 位於受 SIP 保護的 `/usr/libexec/SmartCardServices/drivers/`；
+本專案使用第三方 driver 目錄，不需要停用 SIP。
+
 ## 測試與限制
 
 ```sh
@@ -97,12 +117,14 @@ shellcheck scripts/*.sh
 CI 另外檢查修補可套用至固定 source、C 語法與隔離 transport 的 regression tests，
 以及 macOS arm64 完整建置與 artifact 驗證。CI 不安裝驅動，也不接觸讀卡機。
 
-本分支是對舊 fork 的特定安全修補，尚未把它完整升級至目前的 CCID。
+驅動使用 ezIFD 的 CCID 1.5.5 source base，加上 `patches/` 列出的 backports，
+並未包含後續 CCID 的所有變更。
 上游後續的 concurrency／lifetime 變更仍需進一步審查，實體 Apple Silicon 環境也仍需驗證。
 不能宣稱已排除所有安全問題。修補來源與範圍列於 [patches/README.md](patches/README.md)。
 
 ## 來源與授權
 
 驅動：ezIFD／CCID，LGPL-2.1-or-later；靜態連結的 libusb 亦依其 LGPL 條款散布。
+驅動來源作者為 Nicolas Boichat（drinkcat）與 Ludovic Rousseau。
 本專案的包裝與工具：MIT。原始 binary、修改與對應 source 詳見 [NOTICE.md](NOTICE.md)。
 本專案與 Castles、Apple、中華電信及 HiCOS／HiPKI 無隸屬關係。

@@ -1,25 +1,28 @@
 [繁體中文](README.md) | **English**
 
+<p align="center">
+  <img src="docs/images/ez100pu-reader-banner.jpg" alt="Castles EZ100PU smart-card reader and packaging" width="640">
+</p>
+
 # EZ100PU on Apple Silicon macOS
 
-Expose a Castles EZ100PU (`0x0CA6:0x0010`) through macOS PCSC. This fork
-adds [security backports](patches/README.md) to pinned
+Expose a Castles EZ100PU (`0x0CA6:0x0010`) through macOS PCSC. The driver includes [security backports](patches/README.md) to pinned
 [ezIFD](https://github.com/drinkcat/ezIFD) source and protects installation and recovery.
 
-**The legacy prebuilt is retired.** Files in `prebuilt/` are retained for provenance
+**The historical binary in `prebuilt/` is unsupported for installation.** Files in `prebuilt/` are retained for provenance
 and do not contain the C patches. The installer rejects that binary. Build the
-patched source, or review a `patched-arm64-driver` artifact from a successful
+patched source, or review a `driver-macos-arm64` artifact from a successful
 macOS CI run before using it.
 
 ## Build and inspect
 
 Requires native arm64 macOS, Python 3.9+, Xcode Command Line Tools, and Homebrew.
-Physical M4 reader operation with these changes remains unverified.
+Automated validation covers macOS arm64 builds, artifact checks, and isolated
+regression tests. Physical reader and website workflows require separate validation.
+
+Obtain a checkout of the repository you use, then run from its root directory:
 
 ```sh
-git clone https://github.com/zetavg/ez100pu-apple-silicon.git
-cd ez100pu-apple-silicon
-git switch fix/security-hardening
 ./scripts/build-from-source.sh
 ```
 
@@ -92,6 +95,24 @@ not the retained recovery data. Do not delete backups while recovery may be need
 Power loss, SIGKILL, and crashes cannot guarantee automatic rollback. Stale locks
 are never broken automatically. See [recovery notes](docs/HOWTO.md).
 
+## Website components and troubleshooting
+
+This project provides the reader driver. Follow the service's official instructions
+for installing separate components such as HiPKI Local Server; see the
+[MOICA component download page](https://moica.nat.gov.tw/rac_plugin.html).
+Reader enumeration does not validate the website component, card, or certificate.
+
+| Symptom | Suggested action |
+| --- | --- |
+| EZ100PU absent at the USB layer | Check the cable, port, and reader |
+| Reader not enumerated after installation | Reconnect it; reboot if the daemon still uses the previous driver |
+| Reader enumerates but the website cannot see it | Restart the website component and reload the page |
+| Reader stops working after a HiCOS update | Check for a newly installed `ezusb.bundle`; reinstalling still requires an explicit artifact path |
+
+Apple's driver directory is `/usr/libexec/SmartCardServices/drivers/`, protected
+by SIP. This project uses the third-party driver directory and does not require
+disabling SIP.
+
 ## Checks and limits
 
 ```sh
@@ -103,7 +124,8 @@ CI also applies the patch to the pinned source, checks C syntax and isolated
 transport regressions, and builds/validates on macOS arm64. CI does not install
 the driver or access reader hardware.
 
-This is a focused backport, not an upgrade to all current CCID code. Later
+The driver uses ezIFD's CCID 1.5.5 source base plus the backports in `patches/`;
+it does not include all subsequent CCID changes. Later
 concurrency/lifetime changes still need review, and physical Apple Silicon
 validation remains necessary. It does not establish that every security issue
 has been eliminated. See [patch provenance](patches/README.md).
@@ -111,6 +133,7 @@ has been eliminated. See [patch provenance](patches/README.md).
 ## Sources and licenses
 
 The driver is ezIFD/CCID under LGPL-2.1-or-later. Statically linked libusb is also
-subject to its LGPL terms. Packaging/tools are MIT. [NOTICE.md](NOTICE.md) records
+subject to its LGPL terms. The driver authors are Nicolas Boichat (drinkcat) and Ludovic Rousseau.
+Packaging/tools are MIT. [NOTICE.md](NOTICE.md) records
 legacy provenance, modifications, and corresponding source. This project is not
 affiliated with Castles, Apple, Chunghwa Telecom, HiCOS, or HiPKI.

@@ -49,7 +49,7 @@ cd prebuilt && shasum -a 256 -c SHA256SUMS
 
 The retained original binary has three packaging changes: escaping its generated
 plist's email field, using bundle identifier `fr.apdu.ccid.ezIFD`, and applying an
-ad-hoc signature. It is not modified in place by this branch.
+ad-hoc signature. The retained binary remains unchanged.
 
 **New source builds are modified.** `patches/0001-driver-bounds.patch` is applied
 to the pinned ezIFD base before compilation. It backports upstream CCID bounds
@@ -61,8 +61,7 @@ build signs the newly compiled bundle.
 
 New artifact directories include SHA-256 checksums and `BUILD-INFO.json` recording
 the source base, patch SHA-256, libusb version, and driver binary SHA-256.
-Corresponding source consists of the pinned ezIFD/PCSC sources, this branch's
-patch, and the exact libusb version named by that artifact. The legacy table
+Corresponding source consists of the pinned ezIFD/PCSC sources, the patch shipped in this repository, and the exact libusb version named by that artifact. The legacy table
 above describes only the retained original binary, not new builds. Toolchain
 versions may vary; metadata and an ad-hoc signature are not publisher attestation.
 

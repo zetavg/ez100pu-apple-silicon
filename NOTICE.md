@@ -27,13 +27,16 @@ driver that adds support for Castles EZUSB / EZ100PU readers.
 
 **Corresponding source (LGPL-2.1 §4):** the complete source for the driver is
 the ezIFD repository at the pinned commit above, plus libusb v1.0.29. Both are
-publicly available at the URLs listed. `scripts/build-from-source.sh` rebuilds
-the exact bundle from that source on any Apple Silicon Mac.
+publicly available at the URLs listed. The legacy binary is retained for provenance and is rejected by the installer.
+The current build script applies the patches described below and uses an
+installed libusb version of at least 1.0.30; it does not reproduce that legacy
+binary byte-for-byte.
 
 **Relinking (LGPL-2.1 §6, static libusb):** because libusb is statically linked
 into the driver, and both the driver and libusb are LGPL-2.1, you may obtain the
-above sources and rebuild/relink a modified version using
-`scripts/build-from-source.sh`.
+above sources and rebuild/relink a modified version. The current build path
+is `scripts/build-from-source.sh`; it uses the pinned driver base plus the
+patches in this repository, and the installed Homebrew libusb static archive.
 
 **Integrity:** SHA-256 checksums of the shipped bundle are in
 `prebuilt/SHA256SUMS`. Verify with:
@@ -44,20 +47,28 @@ cd prebuilt && shasum -a 256 -c SHA256SUMS
 
 ## 2. Modifications made in this repository
 
-The upstream ezIFD source is **not** modified. The changes are applied to the
-*generated* driver bundle at build/package time, and are the minimum needed to
-make the driver load on modern Apple Silicon macOS:
+The retained original binary has three packaging changes: escaping its generated
+plist's email field, using bundle identifier `fr.apdu.ccid.ezIFD`, and applying an
+ad-hoc signature. It is not modified in place by this branch.
 
-1. **`Info.plist` XML fix** — upstream's `create_Info_plist.pl` emits an
-   unescaped `<email>` in `ifdManufacturerString`, producing invalid XML that
-   macOS cannot parse. The angle brackets are escaped to `&lt;`/`&gt;`.
-2. **`CFBundleIdentifier` change** — changed from `fr.apdu.ccid.smartcardccid`
-   (which collides with Apple's built-in CCID driver) to `fr.apdu.ccid.ezIFD`.
-3. **Ad-hoc code signature** — the bundle is signed with an ad-hoc signature so
-   the macOS smart-card daemon will load it. No developer identity is embedded.
+**New source builds are modified.** `patches/0001-driver-bounds.patch` is applied
+to the pinned ezIFD base before compilation. It backports upstream CCID bounds
+checks and adds fork-specific size checks. [patches/README.md](patches/README.md)
+links the originating fixes and explains the adaptation. These source
+modifications remain LGPL-2.1-or-later, as do their source files. The generated
+plist receives the same XML/identifier packaging changes; only the unprivileged
+build signs the newly compiled bundle.
 
-All three are documented and performed in the open in `scripts/build-from-source.sh`
-and `scripts/install.sh`.
+New artifact directories include SHA-256 checksums and `BUILD-INFO.json` recording
+the source base, patch SHA-256, libusb version, and driver binary SHA-256.
+Corresponding source consists of the pinned ezIFD/PCSC sources, this branch's
+patch, and the exact libusb version named by that artifact. The legacy table
+above describes only the retained original binary, not new builds. Toolchain
+versions may vary; metadata and an ad-hoc signature are not publisher attestation.
+
+The installer verifies a local artifact, rejects the legacy binary, and moves
+existing drivers to protected backups. It does not re-sign inputs or clear
+quarantine. Installation/removal and recovery details are in the README.
 
 ## 3. Licenses
 

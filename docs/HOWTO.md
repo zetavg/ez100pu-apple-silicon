@@ -47,7 +47,10 @@ State lives under `/private/var/db/ez100pu-apple-silicon/`:
 All transaction directories are private. Original drivers are moved, preserving
 their contents and metadata; they are not recursively deleted. A repeated install
 retains the first originals in the active receipt and archives intervening copies.
-An error after moving a driver attempts to move it back.
+An error after moving a driver attempts to move it back. SIGINT (Ctrl-C),
+SIGTERM, and SIGHUP are deferred until the transaction and any rollback reach a
+safe boundary. If rollback fails, the lock is retained and its path is printed;
+inspect the preserved state before attempting recovery.
 
 ## Recovery after interruption
 

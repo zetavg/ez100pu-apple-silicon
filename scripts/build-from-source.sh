@@ -53,6 +53,9 @@ if (( ${#MISSING[@]} )); then
   [[ "$ans" =~ ^[Yy]$ ]] || die "Cannot build without dependencies."
   brew install "${MISSING[@]}"
 fi
+LIBUSB_PREFIX="$(brew --prefix libusb)"
+readonly LIBUSB_PREFIX
+export PKG_CONFIG_PATH="$LIBUSB_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 pkg-config --atleast-version=1.0.30 libusb-1.0 || \
   die "libusb 1.0.30 or newer is required. Run: brew upgrade libusb"
 ok "Dependencies present"
@@ -110,12 +113,12 @@ ok "configure generated"
 #   * install path = /usr/local/libexec/SmartCardServices/drivers — the writable,
 #     non-SIP directory that macOS's ifdreader scans for third-party drivers
 #   * --enable-composite-as-multislot — required on macOS (no libhal)
-LIBUSB_A="${BREW_PREFIX}/lib/libusb-1.0.a"
+LIBUSB_A="${LIBUSB_PREFIX}/lib/libusb-1.0.a"
 [[ -f "$LIBUSB_A" ]] || die "Static libusb not found at $LIBUSB_A"
 
 info "Configuring"
 ./configure \
-  CFLAGS="-DRESPONSECODE_DEFINED_IN_WINTYPES_H" \
+  CFLAGS="-O2 -fstack-protector-strong -DRESPONSECODE_DEFINED_IN_WINTYPES_H" \
   PCSC_CFLAGS="-I$(pwd)/MacOSX" \
   PCSC_LIBS="-framework PCSC" \
   LIBUSB_CFLAGS="$(pkg-config --cflags --static libusb-1.0)" \

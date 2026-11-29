@@ -10,3 +10,7 @@ prebuilt/ifd-ez.bundle.fresh/
 # Never commit HiPKI debug logs — they contain card serials, certs, and PINs
 debug.log*
 *.HIPKILocalServer*.log
+
+# Python helper caches
+__pycache__/
+*.py[cod]

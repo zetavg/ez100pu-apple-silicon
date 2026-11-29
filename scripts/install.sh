@@ -5,4 +5,6 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 # Isolated Python ignores PYTHONPATH, user packages and Python startup settings.
-exec python3 -I -S "$SCRIPT_DIR/driver_manager.py" install "$@"
+ACTION=install
+if [[ "${1:-}" == "--check" ]]; then ACTION=check; shift; fi
+exec python3 -I -S "$SCRIPT_DIR/driver_manager.py" "$ACTION" "$@"

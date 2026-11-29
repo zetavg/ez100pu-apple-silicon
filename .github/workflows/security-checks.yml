@@ -2,7 +2,7 @@ name: Security checks
 on:
   pull_request:
   push:
-    branches: [main, fix/security-hardening]
+    branches: [main]
 permissions:
   contents: read
 concurrency:

@@ -46,6 +46,14 @@ fi
 [[ $EUID -eq 0 ]] || die "Please run with sudo:  sudo $0"
 [[ -d "$SRC_BUNDLE" ]] || die "Prebuilt bundle not found at: $SRC_BUNDLE"
 
+# Reject a damaged or changed artifact before touching the installed driver.
+# The manifest must come from the same reviewed checkout as this script.
+info "Verifying prebuilt bundle checksums"
+(
+  cd "${SCRIPT_DIR}/../prebuilt"
+  /usr/bin/shasum -a 256 -c SHA256SUMS
+) || die "Prebuilt integrity check failed; no driver files were changed."
+
 # com.apple.ifdreader is SIP-protected: once it's running, nothing (not even
 # root) can force it to reload the drivers directory in place. If it's already
 # up, only a reboot will pick up the change we're about to make.

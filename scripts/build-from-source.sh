@@ -2,20 +2,13 @@
 #
 # build-from-source.sh — Build the ezIFD EZ100PU driver from source on Apple Silicon.
 #
-# This is the TRUST / REPRODUCIBILITY path. Most users should just run
-# scripts/install.sh (which uses the prebuilt bundle). Build from source if you
-# want to verify what you're installing, or you're on a macOS/arch combo the
-# prebuilt bundle doesn't cover.
-#
-# It reproduces the exact sequence — including the autotools workarounds that
-# are NOT in the upstream README but are required on a modern Homebrew toolchain
-# (autoconf 2.72 / automake 1.18) — that produced the known-good bundle.
-#
-# Requirements (installed via Homebrew if missing, with your confirmation):
-#   autoconf automake libtool libusb pkg-config flex autoconf-archive
-#
-# Usage:
-#   ./build-from-source.sh            # build into ./build, output ./build/ifd-ez.bundle
+# Build as your regular user, review the resulting artifact directory, then use
+# install.sh --artifact-dir PATH. This applies a reviewed security patch to the
+# pinned ezIFD source and uses the installed Homebrew libusb (>= 1.0.30).
+# It does not reproduce the retired binary byte-for-byte or install anything.
+# Dependencies: autoconf automake libtool libusb pkg-config flex autoconf-archive,
+# plus Python 3.9+ and Xcode Command Line Tools. Missing formulas need confirmation.
+# Usage: ./scripts/build-from-source.sh
 #
 set -euo pipefail
 

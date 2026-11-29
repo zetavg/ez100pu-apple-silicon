@@ -104,6 +104,19 @@ class DriverTests(unittest.TestCase):
             self.manager.uninstall()
         self.assertTrue(self.manager.target.exists())
 
+    def test_copy_changed_during_snapshot_rejected(self):
+        import shutil
+        copy = shutil.copytree
+        def changed(source, destination, *args, **kwargs):
+            result = copy(source, destination, *args, **kwargs)
+            if Path(destination).name == 'staged.bundle':
+                (Path(destination) / 'Contents/MacOS/libccid.dylib').write_text('changed')
+            return result
+        with patch.object(dm.shutil, 'copytree', side_effect=changed):
+            with self.assertRaises(ValueError):
+                self.manager.install(self.source, self.hashes)
+        self.assertFalse(self.manager.target.exists())
+
     def test_manifest_rejects_duplicates_and_traversal(self):
         p = Path(self.tmp.name) / 'SHA256SUMS'
         for content in ['0' * 64 + '  ifd-ez.bundle/../other\n',

@@ -221,6 +221,7 @@ def main():
         bundle = args.artifact_dir / NAME
         hashes = manifest_hashes(args.artifact_dir / 'SHA256SUMS')
         verify_payload(bundle, hashes)
+        sys.dont_write_bytecode = True
         metadata_script = Path(__file__).resolve().with_name('artifact_metadata.py')
         spec = importlib.util.spec_from_file_location('artifact_metadata', metadata_script)
         metadata = importlib.util.module_from_spec(spec)

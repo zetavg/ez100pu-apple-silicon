@@ -7,4 +7,4 @@ readonly SCRIPT_DIR
 # Isolated Python ignores PYTHONPATH, user packages and Python startup settings.
 ACTION=install
 if [[ "${1:-}" == "--check" ]]; then ACTION=check; shift; fi
-exec python3 -I -S "$SCRIPT_DIR/driver_manager.py" "$ACTION" "$@"
+exec python3 -I -S -B "$SCRIPT_DIR/driver_manager.py" "$ACTION" "$@"

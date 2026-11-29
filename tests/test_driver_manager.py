@@ -42,6 +42,47 @@ class DriverTests(unittest.TestCase):
         for target in [self.manager.target, self.manager.vendor]:
             self.assertEqual((target / 'original').read_text(), target.name)
 
+    def test_cancellation_after_rename_is_deferred_until_commit(self):
+        rename = Path.rename
+        for signum in (dm.signal.SIGINT, dm.signal.SIGTERM, dm.signal.SIGHUP):
+            def interrupt_deployment(path, target):
+                result = rename(path, target)
+                if path.name == 'staged.bundle':
+                    dm.signal.raise_signal(signum)
+                return result
+            with self.subTest(signal=signum, operation='install'):
+                with self.assertRaises(InterruptedError):
+                    with dm.locked_operation(self.manager), patch.object(Path, 'rename', interrupt_deployment):
+                        self.manager.install(self.source, self.hashes)
+                self.assertEqual(self.manager.active()['hashes'], self.hashes)
+                self.assertFalse((self.manager.state / 'lock').exists())
+            def interrupt_removal(path, target):
+                result = rename(path, target)
+                if path in (self.manager.target, self.manager.receipt):
+                    dm.signal.raise_signal(signum)
+                return result
+            with self.subTest(signal=signum, operation='uninstall'):
+                with self.assertRaises(InterruptedError):
+                    with dm.locked_operation(self.manager), patch.object(Path, 'rename', interrupt_removal):
+                        self.manager.uninstall()
+                self.assertFalse(self.manager.target.exists())
+                self.assertFalse(self.manager.receipt.exists())
+                self.assertFalse((self.manager.state / 'lock').exists())
+
+    def test_failed_rollback_retains_lock(self):
+        self.manager.install(self.source, self.hashes)
+        rename = Path.rename
+        def fail_rollback(path, target):
+            if path.name == dm.NAME and target == self.manager.target:
+                raise OSError('cannot restore displaced driver')
+            return rename(path, target)
+        with self.assertRaises(OSError):
+            with dm.locked_operation(self.manager), patch.object(Path, 'rename', fail_rollback), \
+                    patch.object(self.manager, 'write_receipt', side_effect=OSError('receipt failure')):
+                self.manager.install(self.source, self.hashes)
+        self.assertTrue(self.manager.recovery_incomplete)
+        self.assertTrue((self.manager.state / 'lock').is_dir())
+
     def test_reinstall_preserves_original_vendor_absence(self):
         self.manager.install(self.source, self.hashes)
         self.manager.vendor.mkdir()

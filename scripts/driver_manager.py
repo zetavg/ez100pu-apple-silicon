@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate and transact a local driver bundle. No downloads or build commands."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import importlib.util
@@ -85,6 +86,39 @@ def macos_verify(bundle):
                     str(bundle)], check=True)
 
 
+class DeferredSignals:
+    """Record cancellation while filesystem changes and rollback are in progress."""
+    def __enter__(self):
+        self.pending = None
+        self.previous = {}
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            self.previous[signum] = signal.signal(signum, self.record)
+        return self
+
+    def record(self, signum, frame):
+        self.pending = signum
+
+    def __exit__(self, kind, value, traceback):
+        for signum, handler in self.previous.items():
+            signal.signal(signum, handler)
+        if kind is None and self.pending is not None:
+            raise InterruptedError('Cancellation received; the transaction reached a safe boundary before stopping')
+
+
+@contextmanager
+def locked_operation(manager):
+    with DeferredSignals():
+        lock = manager.state / 'lock'
+        lock.mkdir(mode=0o700)
+        try:
+            yield
+        finally:
+            if manager.recovery_incomplete:
+                print('Recovery incomplete; lock retained at: ' + str(lock), file=sys.stderr)
+            else:
+                lock.rmdir()
+
+
 class Manager:
     def __init__(self, drivers=DRIVERS, state=STATE, anchor=Path('/'), uid=0,
                  verify=macos_verify):
@@ -93,6 +127,7 @@ class Manager:
         self.target = drivers / NAME
         self.vendor = drivers / 'ezusb.bundle'
         self.receipt = state / 'active.json'
+        self.recovery_incomplete = False
 
     def secure_dir(self, path):
         path.relative_to(self.anchor)
@@ -153,6 +188,7 @@ class Manager:
             'original_driver': None, 'original_vendor': None}
         moved = []
         deployed = False
+        self.recovery_incomplete = True
         try:
             for target, key in [(self.target, 'original_driver'), (self.vendor, 'original_vendor')]:
                 if target.is_symlink() or (target.exists() and not target.is_dir()):
@@ -172,7 +208,9 @@ class Manager:
                 self.target.rename(tx / 'failed.bundle')
             for target, backup in reversed(moved):
                 backup.rename(target)
+            self.recovery_incomplete = False
             raise
+        self.recovery_incomplete = False
         return tx
 
     def uninstall(self):
@@ -186,8 +224,11 @@ class Manager:
         tx = Path(tempfile.mkdtemp(prefix='transaction-', dir=self.state))
         removed = tx / NAME
         restored = []
-        self.target.rename(removed)
+        displaced = False
+        self.recovery_incomplete = True
         try:
+            self.target.rename(removed)
+            displaced = True
             for target, backup in originals:
                 if backup is not None:
                     backup.rename(target)
@@ -196,8 +237,11 @@ class Manager:
         except BaseException:
             for target, backup in reversed(restored):
                 target.rename(backup)
-            removed.rename(self.target)
+            if displaced:
+                removed.rename(self.target)
+            self.recovery_incomplete = False
             raise
+        self.recovery_incomplete = False
         return tx
 
 
@@ -238,17 +282,10 @@ def main():
     manager.secure_dir(manager.state)
     manager.state.chmod(0o700)
     manager.secure_dir(manager.drivers)
-    lock = manager.state / 'lock'
-    lock.mkdir(mode=0o700)  # Serialize both install and uninstall; never break a lock.
-    def interrupted(signum, frame):
-        raise InterruptedError('Interrupted')
-    signal.signal(signal.SIGTERM, interrupted)
-    try:
+    with locked_operation(manager):
         tx = manager.install(bundle, hashes) if args.action == 'install' else manager.uninstall()
-        print('Completed. Backups retained at: ' + str(tx))
-        print('Unplug/replug the reader; reboot if macOS still uses the previous driver.')
-    finally:
-        lock.rmdir()
+    print('Completed. Backups retained at: ' + str(tx))
+    print('Unplug/replug the reader; reboot if macOS still uses the previous driver.')
 
 
 if __name__ == '__main__':

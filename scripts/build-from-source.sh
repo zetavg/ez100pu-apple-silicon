@@ -161,7 +161,7 @@ codesign --verify --verbose=1 "$STAGE" 2>/dev/null || die "Signature verificatio
 
 ok "Bundle staged at: $STAGE"
 echo "    arch:      $(file -b "$STAGE/Contents/MacOS/libccid.dylib")"
-echo "    id:        $(codesign -dv "$STAGE" 2>&1 | awk -F= '/Identifier/{print $2}')"
+echo "    id:        $(codesign -dv "$STAGE" 2>&1 | awk -F= '/^Identifier=/{print $2}')"
 echo "    size:      $(du -sh "$STAGE" | cut -f1)"
 
 python3 -I -S "$SCRIPT_DIR/artifact_metadata.py" "$ARTIFACT_DIR" "$(pkg-config --modversion libusb-1.0)"

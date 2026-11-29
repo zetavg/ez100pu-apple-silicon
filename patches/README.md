@@ -3,7 +3,9 @@
 `0001-driver-bounds.patch` applies only to ezIFD commit
 `555d7eb5a6879df5673ebcdd11c24db586ccba29`. It keeps the EZUSB byte order
 and ATR prefix handling, and checks received sizes before subtracting or copying.
-It also checks the fork-specific `CmdNull` response against the actual read size.
+It also checks the fork-specific `CmdNull` response against the actual read size,
+bounds transmit stack allocation, and validates the IFSC setter as well as the
+card negotiation path.
 The unchanged legacy binary is explicitly rejected by the installer.
 
 The patch adapts the following maintained CCID fixes to the fork's older API:

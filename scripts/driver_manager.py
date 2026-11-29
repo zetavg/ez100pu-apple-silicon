@@ -99,6 +99,7 @@ class Manager:
             current /= part
             if not current.exists() and not current.is_symlink():
                 current.mkdir(mode=0o755)
+                current.chmod(0o755)  # Preserve traversal under the private-state umask.
             st = current.lstat()
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != self.uid or st.st_mode & 0o022:
                 raise ValueError('Unsafe directory ownership, permissions or symlink: ' + str(current))
@@ -225,6 +226,7 @@ def main():
     os.umask(0o077)
     manager = Manager()
     manager.secure_dir(manager.state)
+    manager.state.chmod(0o700)
     manager.secure_dir(manager.drivers)
     lock = manager.state / 'lock'
     lock.mkdir(mode=0o700)  # Serialize both install and uninstall; never break a lock.

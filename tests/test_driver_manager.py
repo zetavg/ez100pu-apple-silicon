@@ -109,7 +109,7 @@ class DriverTests(unittest.TestCase):
         with patch.object(dm.subprocess, 'run', return_value=SimpleNamespace(stdout='')) as run:
             dm.macos_verify(self.source)
         commands = [call.args[0] for call in run.call_args_list]
-        self.assertTrue(any(command[:2] == ['/usr/bin/lipo', '-verify_arch'] for command in commands))
+        self.assertTrue(any(command[0] == '/usr/bin/lipo' and command[-2:] == ['-verify_arch', 'arm64'] for command in commands))
         self.assertTrue(any(command[:2] == ['/usr/bin/codesign', '--verify'] for command in commands))
         for command in commands:
             if command[0] == '/usr/bin/xattr':

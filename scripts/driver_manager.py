@@ -79,8 +79,8 @@ def macos_verify(bundle):
                                     check=True, capture_output=True, text=True).stdout.splitlines()
         if 'com.apple.quarantine' in attributes:
             raise ValueError('Quarantined input; review it or build locally first')
-    subprocess.run(['/usr/bin/lipo', '-verify_arch', 'arm64',
-                    str(bundle / 'Contents/MacOS/libccid.dylib')], check=True)
+    subprocess.run(['/usr/bin/lipo', str(bundle / 'Contents/MacOS/libccid.dylib'),
+                    '-verify_arch', 'arm64'], check=True)
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict',
                     str(bundle)], check=True)
 

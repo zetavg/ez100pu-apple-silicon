@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Validate and transact a local driver bundle. No downloads or build commands."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+NAME = 'ifd-ez.bundle'
+FILES = {'Contents/Info.plist', 'Contents/MacOS/libccid.dylib',
+         'Contents/_CodeSignature/CodeResources'}
+DIRS = {'Contents', 'Contents/MacOS', 'Contents/_CodeSignature'}
+DRIVERS = Path('/usr/local/libexec/SmartCardServices/drivers')
+STATE = Path('/private/var/db/ez100pu-apple-silicon')
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def bundle_hashes(bundle):
+    if bundle.is_symlink() or not bundle.is_dir():
+        raise ValueError('Bundle must be a real directory')
+    seen = set()
+    for path in bundle.rglob('*'):
+        rel = path.relative_to(bundle).as_posix()
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode) and rel in DIRS:
+            continue
+        if not stat.S_ISREG(mode) or rel not in FILES:
+            raise ValueError('Unexpected bundle entry: ' + rel)
+        seen.add(rel)
+    if seen != FILES:
+        raise ValueError('Bundle is incomplete')
+    return {name: digest(bundle / name) for name in sorted(FILES)}
+
+
+def manifest_hashes(manifest):
+    if manifest.is_symlink() or not manifest.is_file():
+        raise ValueError('Manifest must be a regular file')
+    result = {}
+    for line in manifest.read_text().splitlines():
+        match = re.fullmatch(r'([a-f0-9]{64})  ifd-ez\.bundle/(.+)', line)
+        if not match or match[2] not in FILES or match[2] in result:
+            raise ValueError('Invalid checksum manifest')
+        result[match[2]] = match[1]
+    if set(result) != FILES:
+        raise ValueError('Manifest must cover exactly the three bundle files')
+    return result
+
+
+def verify_payload(bundle, expected):
+    if bundle_hashes(bundle) != expected:
+        raise ValueError('Bundle checksum mismatch')
+    plist = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
+    if (plist.get('CFBundleIdentifier') != 'fr.apdu.ccid.ezIFD'
+            or plist.get('CFBundleExecutable') != 'libccid.dylib'
+            or plist.get('ifdVendorID') != ['0x0CA6']
+            or plist.get('ifdProductID') != ['0x0010']):
+        raise ValueError('Unexpected bundle identity or USB device match')
+
+
+def macos_verify(bundle):
+    for path in [bundle, *bundle.rglob('*')]:
+        if 'com.apple.quarantine' in os.listxattr(path):
+            raise ValueError('Quarantined input; review it or build locally first')
+    subprocess.run(['/usr/bin/lipo', '-verify_arch', 'arm64',
+                    str(bundle / 'Contents/MacOS/libccid.dylib')], check=True)
+    subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict',
+                    str(bundle)], check=True)
+
+
+class Manager:
+    def __init__(self, drivers=DRIVERS, state=STATE, anchor=Path('/'), uid=0,
+                 verify=macos_verify):
+        self.drivers, self.state = drivers, state
+        self.anchor, self.uid, self.verify = anchor, uid, verify
+        self.target = drivers / NAME
+        self.vendor = drivers / 'ezusb.bundle'
+        self.receipt = state / 'active.json'
+
+    def secure_dir(self, path):
+        path.relative_to(self.anchor)
+        current = self.anchor
+        for part in path.relative_to(self.anchor).parts:
+            current /= part
+            if not current.exists() and not current.is_symlink():
+                current.mkdir(mode=0o755)
+            st = current.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != self.uid or st.st_mode & 0o022:
+                raise ValueError('Unsafe directory ownership, permissions or symlink: ' + str(current))
+
+    def backup_path(self, value):
+        if value is None:
+            return None
+        path = self.state / value
+        if len(Path(value).parts) != 2 or not Path(value).parts[0].startswith('transaction-'):
+            raise ValueError('Invalid backup receipt')
+        if path.is_symlink() or not path.is_dir():
+            raise ValueError('Missing or unsafe backup: ' + str(path))
+        return path
+
+    def active(self):
+        if not self.receipt.exists():
+            return None
+        st = self.receipt.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != self.uid or st.st_mode & 0o022:
+            raise ValueError('Unsafe install receipt')
+        data = json.loads(self.receipt.read_text())
+        self.backup_path(data['original_driver'])
+        self.backup_path(data['original_vendor'])
+        verify_payload(self.target, data['hashes'])
+        return data
+
+    def write_receipt(self, data):
+        fd, name = tempfile.mkstemp(prefix='receipt-', dir=self.state)
+        with os.fdopen(fd, 'w') as out:
+            json.dump(data, out, sort_keys=True)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, self.receipt)
+
+    def install(self, source, hashes):
+        verify_payload(source, hashes)
+        self.verify(source)
+        previous = self.active()
+        tx = Path(tempfile.mkdtemp(prefix='transaction-', dir=self.state))
+        staged = tx / 'staged.bundle'
+        shutil.copytree(source, staged, symlinks=True)
+        verify_payload(staged, hashes)  # Check the root-owned snapshot too.
+        self.verify(staged)
+        for path in [staged, *staged.rglob('*')]:
+            path.chmod(0o755 if path.is_dir() or path.name == 'libccid.dylib' else 0o644)
+        data = previous.copy() if previous else {
+            'original_driver': None, 'original_vendor': None}
+        moved = []
+        deployed = False
+        try:
+            for target, key in [(self.target, 'original_driver'), (self.vendor, 'original_vendor')]:
+                if target.is_symlink() or (target.exists() and not target.is_dir()):
+                    raise ValueError('Refusing unexpected existing driver: ' + str(target))
+                if target.exists():
+                    backup = tx / target.name
+                    target.rename(backup)
+                    moved.append((target, backup))
+                    if data[key] is None and not (previous and key == 'original_driver'):
+                        data[key] = backup.relative_to(self.state).as_posix()
+            staged.rename(self.target)
+            deployed = True
+            data['hashes'] = hashes
+            self.write_receipt(data)
+        except BaseException:
+            if deployed:
+                self.target.rename(tx / 'failed.bundle')
+            for target, backup in reversed(moved):
+                backup.rename(target)
+            raise
+        return tx
+
+    def uninstall(self):
+        data = self.active()
+        if data is None:
+            raise ValueError('No managed installation receipt; no files were changed')
+        originals = [(self.target, self.backup_path(data['original_driver'])),
+                     (self.vendor, self.backup_path(data['original_vendor']))]
+        if originals[1][1] is not None and (self.vendor.exists() or self.vendor.is_symlink()):
+            raise ValueError('Vendor path is occupied; refusing to overwrite it')
+        tx = Path(tempfile.mkdtemp(prefix='transaction-', dir=self.state))
+        removed = tx / NAME
+        restored = []
+        self.target.rename(removed)
+        try:
+            for target, backup in originals:
+                if backup is not None:
+                    backup.rename(target)
+                    restored.append((target, backup))
+            self.receipt.rename(tx / 'inactive.json')
+        except BaseException:
+            for target, backup in reversed(restored):
+                target.rename(backup)
+            removed.rename(self.target)
+            raise
+        return tx
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['check', 'install', 'uninstall'])
+    parser.add_argument('--artifact-dir', type=Path,
+                        default=Path(__file__).resolve().parent.parent / 'prebuilt')
+    args = parser.parse_args()
+    if sys.platform != 'darwin' or os.uname().machine != 'arm64':
+        parser.error('Native Apple Silicon macOS is required')
+    hashes = None
+    bundle = args.artifact_dir / NAME
+    if args.action != 'uninstall':
+        hashes = manifest_hashes(args.artifact_dir / 'SHA256SUMS')
+        verify_payload(bundle, hashes)
+        macos_verify(bundle)
+    if args.action == 'check':
+        print('Artifact checks passed; no system files changed')
+        return
+    if os.geteuid() != 0:
+        parser.error('Run install/uninstall with sudo')
+    os.umask(0o077)
+    manager = Manager()
+    manager.secure_dir(manager.state)
+    manager.secure_dir(manager.drivers)
+    lock = manager.state / 'lock'
+    lock.mkdir(mode=0o700)  # Serialize both install and uninstall; never break a lock.
+    def interrupted(signum, frame):
+        raise InterruptedError('Interrupted')
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        tx = manager.install(bundle, hashes) if args.action == 'install' else manager.uninstall()
+        print('Completed. Backups retained at: ' + str(tx))
+        print('Unplug/replug the reader; reboot if macOS still uses the previous driver.')
+    finally:
+        lock.rmdir()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print('Error: ' + str(error), file=sys.stderr)
+        sys.exit(1)

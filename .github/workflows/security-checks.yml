@@ -1,0 +1,47 @@
+name: Security checks
+on:
+  pull_request:
+  push:
+    branches: [main, fix/security-hardening]
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - run: shellcheck scripts/*.sh
+      - run: git diff --check
+  macos-build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install build tools in the runner's Homebrew prefix
+        run: brew install autoconf automake libtool libusb pkg-config flex autoconf-archive
+      - name: Build and validate without installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/driver-build"
+          TMPDIR="$RUNNER_TEMP/driver-build" ./scripts/build-from-source.sh
+          artifact=$(find "$RUNNER_TEMP/driver-build" -name BUILD-INFO.json -print)
+          artifact=$(dirname "$artifact")
+          ./scripts/install.sh --check --artifact-dir "$artifact"
+          python3 -m unittest discover -s tests -v
+      - name: Retain the locally built bundle and input metadata
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: patched-arm64-driver
+          path: ${{ runner.temp }}/driver-build/ez100pu-build.*/artifact/
+          if-no-files-found: error
+          retention-days: 14

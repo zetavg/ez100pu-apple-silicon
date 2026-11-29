@@ -1,0 +1,2 @@
+# Unified-diff context preserves upstream indentation after its leading marker.
+patches/*.patch -whitespace

@@ -13,9 +13,8 @@
 set -euo pipefail
 
 readonly REPO_URL="https://github.com/drinkcat/ezIFD.git"
-# Pinned so a build reproduces the exact source the prebuilt bundle came from.
-# This is also the "corresponding source" reference for the LGPL-2.1 binary.
-# See NOTICE.md. Upstream master has been stable at this commit since 2024-04-14.
+# Pin the source base; apply the reviewed patch before any compilation.
+# See NOTICE.md and patches/README.md for the corresponding source changes.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly REPO_COMMIT="555d7eb5a6879df5673ebcdd11c24db586ccba29"
@@ -82,6 +81,7 @@ ok "Pinned source and reviewed bounds-check patch applied"
 # with "possibly undefined macro: AC_MSG_ERROR" (a misleading symptom of the
 # missing pkg.m4) and later "AX_PTHREAD: command not found".
 info "Regenerating build system (with m4 macro fixes)"
+mkdir -p m4
 for m4file in pkg.m4 ax_pthread.m4; do
   src="${BREW_PREFIX}/share/aclocal/${m4file}"
   [[ -f "$src" ]] || die "Missing $src — is the matching Homebrew formula installed?"
@@ -115,7 +115,7 @@ info "Configuring"
   PCSC_CFLAGS="-I$(pwd)/MacOSX" \
   PCSC_LIBS="-framework PCSC" \
   LIBUSB_CFLAGS="$(pkg-config --cflags --static libusb-1.0)" \
-  LIBUSB_LIBS="${LIBUSB_A} -framework IOKit -framework CoreFoundation -framework Security" \
+  LIBUSB_LIBS="${LIBUSB_A} -lobjc -framework IOKit -framework CoreFoundation -framework Security" \
   ZLIB_LIBS="-lz" \
   --enable-usbdropdir="/usr/local/libexec/SmartCardServices/drivers" \
   --disable-static \

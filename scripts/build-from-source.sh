@@ -16,7 +16,6 @@
 #
 # Usage:
 #   ./build-from-source.sh            # build into ./build, output ./build/ifd-ez.bundle
-#   ./build-from-source.sh --install  # build, then sudo-install via install path
 #
 set -euo pipefail
 
@@ -25,9 +24,6 @@ readonly REPO_URL="https://github.com/drinkcat/ezIFD.git"
 # This is also the "corresponding source" reference for the LGPL-2.1 binary.
 # See NOTICE.md. Upstream master has been stable at this commit since 2024-04-14.
 readonly REPO_COMMIT="555d7eb5a6879df5673ebcdd11c24db586ccba29"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly BUILD_DIR="${SCRIPT_DIR}/../build"
-readonly BREW_PREFIX="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
 
 if [[ -t 1 ]]; then B=$'\033[34m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=''; G=''; Y=''; R=''; N=''; fi
 info() { echo "${B}==>${N} $*"; }
@@ -35,7 +31,12 @@ ok()   { echo "${G} ✓${N} $*"; }
 die()  { echo "${R} ✗${N} $*" >&2; exit 1; }
 
 [[ "$(uname -s)" == "Darwin" ]] || die "macOS only."
+[[ $EUID -ne 0 ]] || die "Build as your regular user, without sudo."
+[[ $# -eq 0 ]] || die "No arguments supported. Build first, then use scripts/install.sh."
 command -v brew >/dev/null || die "Homebrew required. Install from https://brew.sh"
+
+BREW_PREFIX="$(brew --prefix)"
+readonly BREW_PREFIX
 
 # --- dependencies ---
 info "Checking build dependencies"
@@ -50,16 +51,22 @@ if (( ${#MISSING[@]} )); then
   [[ "$ans" =~ ^[Yy]$ ]] || die "Cannot build without dependencies."
   brew install "${MISSING[@]}"
 fi
+pkg-config --atleast-version=1.0.30 libusb-1.0 || \
+  die "libusb 1.0.30 or newer is required. Run: brew upgrade libusb"
 ok "Dependencies present"
+
+# Keep previous builds intact and never follow a predictable build-directory link.
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ez100pu-build.XXXXXX")"
+readonly BUILD_DIR
+info "Build workspace: $BUILD_DIR"
 
 # --- fetch source ---
 info "Fetching ezIFD source (with submodules)"
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
-git clone --recursive "$REPO_URL" "$BUILD_DIR/ezIFD"
+git clone "$REPO_URL" "$BUILD_DIR/ezIFD"
 cd "$BUILD_DIR/ezIFD"
-git checkout --quiet "$REPO_COMMIT"
-git submodule update --init --recursive --quiet
+git checkout --detach --quiet "$REPO_COMMIT"
+[[ "$(git rev-parse HEAD)" == "$REPO_COMMIT" ]] || die "Source commit mismatch"
+git -c protocol.file.allow=never -c protocol.ext.allow=never submodule update --init --recursive --quiet
 ok "Cloned into $BUILD_DIR/ezIFD @ ${REPO_COMMIT:0:12}"
 
 # --- autotools regeneration with the fixes ---
@@ -122,7 +129,6 @@ ok "Build complete"
 # bundle in the build dir so it can be inspected, then hand off to install.sh.
 info "Staging bundle"
 STAGE="$BUILD_DIR/ifd-ez.bundle"
-rm -rf "$STAGE"
 mkdir -p "$STAGE/Contents/MacOS"
 cp src/Info.plist "$STAGE/Contents/Info.plist"
 cp src/.libs/libccid.dylib "$STAGE/Contents/MacOS/libccid.dylib"
@@ -147,30 +153,11 @@ cp src/.libs/libccid.dylib "$STAGE/Contents/MacOS/libccid.dylib"
 # resources). Without this the daemon treats it as "not enabled or allowed".
 codesign --force --deep --sign - "$STAGE" >/dev/null 2>&1
 codesign --verify --verbose=1 "$STAGE" 2>/dev/null || die "Signature verification failed"
-xattr -cr "$STAGE" 2>/dev/null || true
 
 ok "Bundle staged at: $STAGE"
 echo "    arch:      $(file -b "$STAGE/Contents/MacOS/libccid.dylib")"
 echo "    id:        $(codesign -dv "$STAGE" 2>&1 | awk -F= '/Identifier/{print $2}')"
 echo "    size:      $(du -sh "$STAGE" | cut -f1)"
 
-# Refresh the repo's prebuilt copy so install.sh picks up this fresh build.
-cp -R "$STAGE" "${SCRIPT_DIR}/../prebuilt/ifd-ez.bundle.fresh"
-info "A copy was placed at prebuilt/ifd-ez.bundle.fresh for inspection."
-echo "    To make it the shipped artifact:  mv prebuilt/ifd-ez.bundle.fresh prebuilt/ifd-ez.bundle"
-
-if [[ "${1:-}" == "--install" ]]; then
-  info "Installing (requires sudo)"
-  # Point install.sh at the freshly built bundle.
-  sudo cp -R "$STAGE" "/usr/local/libexec/SmartCardServices/drivers/ifd-ez.bundle"
-  sudo codesign --force --deep --sign - "/usr/local/libexec/SmartCardServices/drivers/ifd-ez.bundle" >/dev/null 2>&1
-  [[ -e "/usr/local/libexec/SmartCardServices/drivers/ezusb.bundle" ]] && \
-    sudo rm -rf "/usr/local/libexec/SmartCardServices/drivers/ezusb.bundle"
-  sudo killall com.apple.ifdreader 2>/dev/null || true
-  ok "Installed. Now unplug/replug the reader and run scripts/verify.sh"
-else
-  echo ""
-  echo "Next: install it with"
-  echo "    sudo cp -R \"$STAGE\" /usr/local/libexec/SmartCardServices/drivers/"
-  echo "  or re-run:  ./build-from-source.sh --install"
-fi
+info "Built artifact retained at: $STAGE"
+echo "Review the output before installing. No system files have been changed."

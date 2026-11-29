@@ -104,6 +104,24 @@ class DriverTests(unittest.TestCase):
             self.manager.uninstall()
         self.assertTrue(self.manager.target.exists())
 
+    def test_macos_attributes_are_queried_without_modifying_them(self):
+        from types import SimpleNamespace
+        with patch.object(dm.subprocess, 'run', return_value=SimpleNamespace(stdout='')) as run:
+            dm.macos_verify(self.source)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertTrue(any(command[:2] == ['/usr/bin/lipo', '-verify_arch'] for command in commands))
+        self.assertTrue(any(command[:2] == ['/usr/bin/codesign', '--verify'] for command in commands))
+        for command in commands:
+            if command[0] == '/usr/bin/xattr':
+                self.assertEqual(len(command), 2)
+
+    def test_quarantined_input_is_rejected_before_signature_check(self):
+        from types import SimpleNamespace
+        with patch.object(dm.subprocess, 'run', return_value=SimpleNamespace(stdout='com.apple.quarantine\n')) as run:
+            with self.assertRaisesRegex(ValueError, 'Quarantined input'):
+                dm.macos_verify(self.source)
+        self.assertEqual(run.call_count, 1)
+
     def test_driver_directory_is_traversable_under_private_umask(self):
         old_umask = os.umask(0o077)
         try:

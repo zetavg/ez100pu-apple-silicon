@@ -75,7 +75,9 @@ def verify_payload(bundle, expected):
 
 def macos_verify(bundle):
     for path in [bundle, *bundle.rglob('*')]:
-        if 'com.apple.quarantine' in os.listxattr(path):
+        attributes = subprocess.run(['/usr/bin/xattr', str(path.absolute())],
+                                    check=True, capture_output=True, text=True).stdout.splitlines()
+        if 'com.apple.quarantine' in attributes:
             raise ValueError('Quarantined input; review it or build locally first')
     subprocess.run(['/usr/bin/lipo', '-verify_arch', 'arm64',
                     str(bundle / 'Contents/MacOS/libccid.dylib')], check=True)

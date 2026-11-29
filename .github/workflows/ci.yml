@@ -1,4 +1,4 @@
-name: Security checks
+name: CI
 on:
   pull_request:
   push:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: security-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   tests:
@@ -48,7 +48,7 @@ jobs:
       - name: Retain the locally built bundle and input metadata
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: patched-arm64-driver
+          name: driver-macos-arm64
           path: ${{ runner.temp }}/driver-build/ez100pu-build.*/artifact/
           if-no-files-found: error
           retention-days: 14

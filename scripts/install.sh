@@ -1,5 +1,5 @@
 #!/bin/bash
-# Validate and install a reviewed local artifact; preserve existing drivers.
+# Validate and install a local artifact; preserve existing drivers.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

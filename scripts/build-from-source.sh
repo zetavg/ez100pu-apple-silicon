@@ -3,9 +3,9 @@
 # build-from-source.sh — Build the ezIFD EZ100PU driver from source on Apple Silicon.
 #
 # Build as your regular user, review the resulting artifact directory, then use
-# install.sh --artifact-dir PATH. This applies a reviewed security patch to the
+# install.sh --artifact-dir PATH. This applies the bundled source patch to the
 # pinned ezIFD source and uses the installed Homebrew libusb (>= 1.0.30).
-# It does not reproduce the retired binary byte-for-byte or install anything.
+# Output includes the bundle, checksums, and build metadata; no driver is installed.
 # Dependencies: autoconf automake libtool libusb pkg-config flex autoconf-archive,
 # plus Python 3.9+ and Xcode Command Line Tools. Missing formulas need confirmation.
 # Usage: ./scripts/build-from-source.sh
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 readonly REPO_URL="https://github.com/drinkcat/ezIFD.git"
-# Pin the source base; apply the reviewed patch before any compilation.
+# Pin the source base; apply the bundled patch before any compilation.
 # See NOTICE.md and patches/README.md for the corresponding source changes.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -70,7 +70,7 @@ git -c protocol.file.allow=never -c protocol.ext.allow=never submodule update --
 [[ "$(git -C PCSC-contrib rev-parse HEAD)" == "deebf6fca223d799b19de3c359697bed7b694bf0" ]] || die "PCSC-contrib commit mismatch"
 git apply --check "$SCRIPT_DIR/../patches/0001-driver-bounds.patch"
 git apply "$SCRIPT_DIR/../patches/0001-driver-bounds.patch"
-ok "Pinned source and reviewed bounds-check patch applied"
+ok "Pinned source and bundled bounds-check patch applied"
 
 # --- autotools regeneration with the fixes ---
 # Upstream's ./bootstrap fails on autoconf 2.72 / automake 1.18 because two m4

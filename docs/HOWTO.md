@@ -1,14 +1,13 @@
 # Build, installation, and recovery notes
 
-Follow the current [README](../README.en.md) for supported commands. Earlier
-instructions that copied bundles directly, removed vendor drivers, stripped all
-xattrs, or installed through `build-from-source.sh --install` are obsolete.
+See the [README](../README.en.md) for build, validation, installation, and removal
+commands. This guide explains the source inputs, installation state, and recovery.
 
 ## What is built
 
 The build checks out ezIFD commit
 `555d7eb5a6879df5673ebcdd11c24db586ccba29`, verifies its PCSC submodule revisions,
-and applies [the reviewed patch](../patches/README.md) before compiling.
+and applies [the bundled patch](../patches/README.md) before compiling.
 It links the installed Homebrew libusb static archive (minimum 1.0.30), escapes
 the generated plist's email field, gives it the distinct bundle identifier
 `fr.apdu.ccid.ezIFD`, and signs the new local bundle ad hoc.

@@ -201,17 +201,24 @@ class Manager:
         return tx
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['check', 'install', 'uninstall'])
-    parser.add_argument('--artifact-dir', type=Path,
-                        default=Path(__file__).resolve().parent.parent / 'prebuilt')
-    args = parser.parse_args()
+    actions = parser.add_subparsers(dest='action', required=True)
+    for action in ('check', 'install'):
+        command = actions.add_parser(action)
+        command.add_argument('--artifact-dir', type=Path, required=True,
+                             help='Directory containing the bundle, SHA256SUMS and BUILD-INFO.json')
+    actions.add_parser('uninstall')
+    return parser, parser.parse_args(argv)
+
+
+def main():
+    parser, args = parse_args()
     if sys.platform != 'darwin' or os.uname().machine != 'arm64':
         parser.error('Native Apple Silicon macOS is required')
     hashes = None
-    bundle = args.artifact_dir / NAME
     if args.action != 'uninstall':
+        bundle = args.artifact_dir / NAME
         hashes = manifest_hashes(args.artifact_dir / 'SHA256SUMS')
         verify_payload(bundle, hashes)
         metadata_script = Path(__file__).resolve().with_name('artifact_metadata.py')
